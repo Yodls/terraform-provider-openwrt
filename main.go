@@ -23,7 +23,7 @@ func main() {
 		return openwrt.New(version, os.LookupEnv)
 	}
 	options := providerserver.ServeOpts{
-		Address: "registry.terraform.io/ORFops/openwrt",
+		Address: "registry.terraform.io/yodls/openwrt",
 	}
 	providerserver.Serve(
 		ctx,

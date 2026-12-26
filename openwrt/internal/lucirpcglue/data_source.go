@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ORFops/terraform-provider-openwrt/lucirpc"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
-	"github.com/ORFops/terraform-provider-openwrt/lucirpc"
 )
 
 var (
@@ -24,13 +24,31 @@ func NewDataSource[Model any](
 	uciConfig string,
 	uciType string,
 ) datasource.DataSource {
+	return NewDataSourceWithTypeName(
+		getId,
+		schemaAttributes,
+		schemaDescription,
+		uciConfig,
+		uciType,
+	)
+}
+
+// NewDataSourceWithTypeName is like [NewDataSource],
+// but for data sources where the Terraform type is not named after the UCI type.
+func NewDataSourceWithTypeName[Model any](
+	getId func(Model) types.String,
+	schemaAttributes map[string]SchemaAttribute[Model, lucirpc.Options, lucirpc.Options],
+	schemaDescription string,
+	uciConfig string,
+	typeName string,
+) datasource.DataSource {
 	return &dataSource[Model]{
 		getId:             getId,
 		schemaAttributes:  schemaAttributes,
 		schemaDescription: schemaDescription,
 		terraformType:     DataSourceTerraformType,
+		typeName:          typeName,
 		uciConfig:         uciConfig,
-		uciType:           uciType,
 	}
 }
 
@@ -41,8 +59,8 @@ type dataSource[Model any] struct {
 	schemaAttributes  map[string]SchemaAttribute[Model, lucirpc.Options, lucirpc.Options]
 	schemaDescription string
 	terraformType     string
+	typeName          string
 	uciConfig         string
-	uciType           string
 }
 
 // Configure adds the provider configured client to the data source.
@@ -51,7 +69,7 @@ func (d *dataSource[Model]) Configure(
 	req datasource.ConfigureRequest,
 	res *datasource.ConfigureResponse,
 ) {
-	tflog.Info(ctx, fmt.Sprintf("Configuring %s.%s data source", d.uciConfig, d.uciType))
+	tflog.Info(ctx, fmt.Sprintf("Configuring %s.%s data source", d.uciConfig, d.typeName))
 	if req.ProviderData == nil {
 		tflog.Debug(ctx, "No provider data")
 		return
@@ -135,6 +153,6 @@ func (d dataSource[Model]) getFullTypeName(
 	providerTypeName string,
 ) string {
 	uciConfig := strings.ReplaceAll(d.uciConfig, "-", "_")
-	uciType := strings.ReplaceAll(d.uciType, "-", "_")
-	return fmt.Sprintf("%s_%s_%s", providerTypeName, uciConfig, uciType)
+	typeName := strings.ReplaceAll(d.typeName, "-", "_")
+	return fmt.Sprintf("%s_%s_%s", providerTypeName, uciConfig, typeName)
 }

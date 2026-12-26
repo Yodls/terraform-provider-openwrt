@@ -40,6 +40,8 @@ import (
 	"github.com/ORFops/terraform-provider-openwrt/openwrt/network/networkrule6"
 	"github.com/ORFops/terraform-provider-openwrt/openwrt/network/networkswitch"
 	"github.com/ORFops/terraform-provider-openwrt/openwrt/network/switchvlan"
+	"github.com/ORFops/terraform-provider-openwrt/openwrt/network/wireguardinterface"
+	"github.com/ORFops/terraform-provider-openwrt/openwrt/network/wireguardpeer"
 	"github.com/ORFops/terraform-provider-openwrt/openwrt/system/system"
 	"github.com/ORFops/terraform-provider-openwrt/openwrt/system/timeserver"
 	"github.com/ORFops/terraform-provider-openwrt/openwrt/wireless/wifidevice"
@@ -202,6 +204,8 @@ func (p *openWrtProvider) DataSources(
 		timeserver.NewDataSource,
 		wifidevice.NewDataSource,
 		wifiiface.NewDataSource,
+		wireguardinterface.NewDataSource,
+		wireguardpeer.NewDataSource,
 		zone.NewDataSource,
 	}
 }
@@ -247,6 +251,8 @@ func (p *openWrtProvider) Resources(
 		timeserver.NewResource,
 		wifidevice.NewResource,
 		wifiiface.NewResource,
+		wireguardinterface.NewResource,
+		wireguardpeer.NewResource,
 		zone.NewResource,
 	}
 }

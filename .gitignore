@@ -119,3 +119,4 @@ terraform.rc
 .ionide
 
 # End of https://www.toptal.com/developers/gitignore/api/go,macos,terraform,visualstudiocode
+bin/

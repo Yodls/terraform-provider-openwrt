@@ -1,7 +1,14 @@
 # terraform-provider-openwrt
 
 A [Terraform][] provider for [OpenWrt][] devices, published at
-[registry.terraform.io/ORFops/openwrt](https://registry.terraform.io/providers/ORFops/openwrt/latest).
+[registry.terraform.io/yodls/openwrt](https://registry.terraform.io/providers/yodls/openwrt/latest).
+
+## Requirements
+
+The OpenWrt device needs the `luci-mod-rpc` package, which this provider uses to
+connect. It is available in OpenWrt 25.12, but OpenWrt removed it from its
+development branch in August 2026. This provider does not work with later
+releases that no longer include it.
 
 ## Usage
 
@@ -9,14 +16,14 @@ A [Terraform][] provider for [OpenWrt][] devices, published at
 terraform {
   required_providers {
     openwrt = {
-      source  = "ORFops/openwrt"
+      source  = "yodls/openwrt"
       version = "~> 0.1"
     }
   }
 }
 
 provider "openwrt" {
-  host     = "192.168.1.1"
+  hostname = "192.168.1.1"
   port     = 80
   username = "root"
   password = "password"
@@ -50,13 +57,15 @@ provider "openwrt" {
 | `openwrt_network_rule6` | `openwrt_network_rule6` |
 | `openwrt_network_switch` | `openwrt_network_switch` |
 | `openwrt_network_switch_vlan` | `openwrt_network_switch_vlan` |
+| `openwrt_network_wireguard_interface` | `openwrt_network_wireguard_interface` |
+| `openwrt_network_wireguard_peer` | `openwrt_network_wireguard_peer` |
 | `openwrt_system_system` | `openwrt_system_system` |
 | `openwrt_system_timeserver` | `openwrt_system_timeserver` |
 | `openwrt_wireless_wifi_device` | `openwrt_wireless_wifi_device` |
 | `openwrt_wireless_wifi_iface` | `openwrt_wireless_wifi_iface` |
 
 Full documentation for each resource is available on the
-[Terraform Registry](https://registry.terraform.io/providers/ORFops/openwrt/latest/docs).
+[Terraform Registry](https://registry.terraform.io/providers/yodls/openwrt/latest/docs).
 
 ## Development
 
@@ -94,6 +103,8 @@ automatically from there.
 ## Credits
 
 This provider is a fork of
+[ORFops/terraform-provider-openwrt](https://github.com/ORFops/terraform-provider-openwrt),
+with WireGuard support added. The ORFops provider is a fork of
 [northfuse/terraform-provider-openwrt](https://github.com/northfuse/terraform-provider-openwrt),
 which is itself a fork of
 [joneshf/terraform-provider-openwrt](https://github.com/joneshf/terraform-provider-openwrt)
@@ -101,7 +112,7 @@ by Hardy Jones. These upstream projects laid the foundation for the LuCI
 JSON-RPC client, the generic Terraform Plugin Framework glue layer, and the
 majority of the supported resources.
 
-Additional development on this fork was assisted by
+Additional development on the ORFops fork was assisted by
 [Claude Code](https://claude.ai/code) (Anthropic), which contributed bug fixes,
 new resources (`network_route`, `network_route6`, `network_rule`, `network_rule6`),
 and correctness fixes (firewall UCI option names, schema attribute types).

@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/ORFops/terraform-provider-openwrt/lucirpc"
@@ -1196,4 +1198,130 @@ func newServer(
 	}
 
 	return address, port, server.Close
+}
+
+func TestClientDeleteOption(t *testing.T) {
+	t.Run("deletes only the option", func(t *testing.T) {
+		// Given
+		ctx := context.Background()
+		var bodies []string
+		client, close := authenticatedClient(t, ctx, recordRequests("/cgi-bin/luci/rpc/uci", `true`, &bodies))
+		defer close()
+
+		// When
+		err := client.DeleteOption(ctx, "network", "peer", "preshared_key")
+
+		// Then
+		assert.NilError(t, err)
+		assert.DeepEqual(t, bodies, []string{
+			`{"method":"delete","params":["network","peer","preshared_key"]}`,
+		})
+	})
+
+	for name, result := range map[string]string{
+		"a failed result": `[false, "Entry not found"]`,
+		"false":           `false`,
+		"null":            `null`,
+	} {
+		t.Run("returns an error for "+name, func(t *testing.T) {
+			// Given
+			ctx := context.Background()
+			var bodies []string
+			client, close := authenticatedClient(t, ctx, recordRequests("/cgi-bin/luci/rpc/uci", result, &bodies))
+			defer close()
+
+			// When
+			err := client.DeleteOption(ctx, "network", "peer", "preshared_key")
+
+			// Then
+			assert.ErrorContains(t, err, "delete option")
+		})
+	}
+}
+
+func TestClientRenewInterface(t *testing.T) {
+	t.Run("renews the interface", func(t *testing.T) {
+		// Given
+		ctx := context.Background()
+		var bodies []string
+		client, close := authenticatedClient(t, ctx, recordRequests("/cgi-bin/luci/rpc/sys", `"exit=0\n"`, &bodies))
+		defer close()
+
+		// When
+		err := client.RenewInterface(ctx, "wg0")
+
+		// Then
+		assert.NilError(t, err)
+		assert.Equal(t, len(bodies), 1)
+		assert.Assert(t, strings.Contains(bodies[0], "ubus call network.interface.wg0 renew"), bodies[0])
+	})
+
+	t.Run("ignores an interface that is not up yet", func(t *testing.T) {
+		// Given
+		ctx := context.Background()
+		var bodies []string
+		client, close := authenticatedClient(t, ctx, recordRequests("/cgi-bin/luci/rpc/sys", `"Command failed: Not found\nexit=4\n"`, &bodies))
+		defer close()
+
+		// When
+		err := client.RenewInterface(ctx, "wg0")
+
+		// Then
+		assert.NilError(t, err)
+	})
+
+	t.Run("returns an error when renewing fails", func(t *testing.T) {
+		// Given
+		ctx := context.Background()
+		var bodies []string
+		client, close := authenticatedClient(t, ctx, recordRequests("/cgi-bin/luci/rpc/sys", `"Command failed: Permission denied\nexit=6\n"`, &bodies))
+		defer close()
+
+		// When
+		err := client.RenewInterface(ctx, "wg0")
+
+		// Then
+		assert.ErrorContains(t, err, "Permission denied")
+	})
+
+	for _, name := range []string{"", "wg0; reboot", "$(reboot)", "wg0\nreboot", "wg0\n", "abcdefghijklmnop"} {
+		t.Run(fmt.Sprintf("does not send the invalid name %q", name), func(t *testing.T) {
+			// Given
+			ctx := context.Background()
+			var bodies []string
+			client, close := authenticatedClient(t, ctx, recordRequests("/cgi-bin/luci/rpc/sys", `"exit=0\n"`, &bodies))
+			defer close()
+
+			// When
+			err := client.RenewInterface(ctx, name)
+
+			// Then
+			assert.ErrorContains(t, err, "invalid interface name")
+			assert.Equal(t, len(bodies), 0)
+		})
+	}
+}
+
+// recordRequests responds to every request to the path with the given result,
+// and keeps track of the request bodies.
+func recordRequests(
+	path string,
+	result string,
+	bodies *[]string,
+) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+
+		*bodies = append(*bodies, strings.TrimSpace(string(body)))
+		fmt.Fprintf(w, `{"result": %s}`, result)
+	})
 }

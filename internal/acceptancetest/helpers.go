@@ -31,6 +31,11 @@ const (
 	acceptanceTestDockerTag        = "acceptance-test"
 
 	dockerContainerHealthy = "healthy"
+
+	// reuseImageEnvironmentVariable skips building the image,
+	// and uses the one that is already there.
+	// This allows multiple packages to be tested at the same time.
+	reuseImageEnvironmentVariable = "OPENWRT_ACCEPTANCE_TEST_REUSE_IMAGE"
 )
 
 var (
@@ -166,6 +171,11 @@ func Setup(
 	err = dockerPool.Client.PingWithContext(ctx)
 	if err != nil {
 		err = fmt.Errorf("could not connect to docker: %w", err)
+		return
+	}
+
+	if os.Getenv(reuseImageEnvironmentVariable) != "" {
+		log.Printf("Using existing acceptance test image")
 		return
 	}
 

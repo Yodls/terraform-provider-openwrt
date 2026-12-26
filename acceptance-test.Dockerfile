@@ -1,4 +1,5 @@
-FROM openwrt/rootfs:x86_64-SNAPSHOT
+# This is pinned to a 25.12 release, as OpenWrt dropped `luci-mod-rpc` from its development branch in August 2026.
+FROM openwrt/rootfs:x86_64-25.12.7
 
 RUN mkdir -p /var/lock
 RUN apk update && apk add \

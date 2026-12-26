@@ -8,35 +8,46 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strings"
 )
 
 // ErrSectionNotFound is returned by GetSection when the requested section does not exist.
 var ErrSectionNotFound = errors.New("section not found")
 
 const (
-	humanReadableCommitChanges = "commit changes"
-	humanReadableCreateSection = "create section"
-	humanReadableDeleteSection = "delete section"
-	humanReadableGetSection    = "get section"
-	humanReadableLogin         = "login"
-	humanReadableShowChanges   = "show changes"
-	humanReadableUpdateSection = "update section"
+	humanReadableCommitChanges  = "commit changes"
+	humanReadableCreateSection  = "create section"
+	humanReadableDeleteOption   = "delete option"
+	humanReadableDeleteSection  = "delete section"
+	humanReadableGetSection     = "get section"
+	humanReadableLogin          = "login"
+	humanReadableRenewInterface = "renew interface"
+	humanReadableShowChanges    = "show changes"
+	humanReadableUpdateSection  = "update section"
 
 	methodChanges = "changes"
 	methodCommit  = "commit"
 	methodDelete  = "delete"
+	methodExec    = "exec"
 	methodGetAll  = "get_all"
 	methodLogin   = "login"
 	methodSection = "section"
 	methodTSet    = "tset"
 
 	pathAuth = "/cgi-bin/luci/rpc/auth"
+	pathSys  = "/cgi-bin/luci/rpc/sys"
 	pathUCI  = "/cgi-bin/luci/rpc/uci"
 
 	queryKeyAuth = "auth"
 )
 
+// interfaceNameRegexp restricts interface names to what is safe to use in a shell command,
+// and to the maximum length of a Linux network device name.
+var interfaceNameRegexp = regexp.MustCompile(`^[A-Za-z0-9_]{1,15}$`)
+
 type Client struct {
+	jsonRPCClientSys jsonRPCClient
 	jsonRPCClientUCI jsonRPCClient
 }
 
@@ -149,6 +160,55 @@ func (c *Client) CreateSection(
 	}
 
 	return result, nil
+}
+
+// DeleteOption removes a single option from a section.
+//
+// The change is only staged.
+// It must be followed by a call that commits, e.g. [Client.UpdateSection] or [Client.CommitChanges].
+func (c *Client) DeleteOption(
+	ctx context.Context,
+	config string,
+	section string,
+	option string,
+) error {
+	params := []json.RawMessage{}
+	for _, param := range []string{config, section, option} {
+		marshalledParam, err := json.Marshal(param)
+		if err != nil {
+			return fmt.Errorf("unable to serialize %q for %s: %w", param, humanReadableDeleteOption, err)
+		}
+
+		params = append(params, marshalledParam)
+	}
+
+	responseBody, err := c.jsonRPCClientUCI.Invoke(
+		ctx,
+		humanReadableDeleteOption,
+		jsonRPCRequestBody{
+			Method: methodDelete,
+			Params: params,
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("unable to %s: %w", humanReadableDeleteOption, err)
+	}
+
+	// The result can be `true` to indicate success,
+	// or something else to indicate failure.
+	var result bool
+	if responseBody != nil {
+		err = json.Unmarshal(*responseBody, &result)
+		if err != nil {
+			return fmt.Errorf("unable to parse %s response: %w", humanReadableDeleteOption, err)
+		}
+	}
+
+	if !result {
+		return fmt.Errorf("unable to %s %s.%s.%s", humanReadableDeleteOption, config, section, option)
+	}
+
+	return nil
 }
 
 func (c *Client) DeleteSection(
@@ -265,6 +325,62 @@ func (c *Client) GetSection(
 	}
 
 	return result, nil
+}
+
+// RenewInterface asks netifd to renew an interface.
+//
+// Some protocols (e.g. WireGuard) keep part of their configuration in sections netifd does not watch.
+// Changes to those sections only take effect once the interface is renewed.
+//
+// It is not an error if netifd does not know about the interface (yet).
+// The interface reads its whole configuration when it is brought up.
+func (c *Client) RenewInterface(
+	ctx context.Context,
+	name string,
+) error {
+	// The name ends up in a shell command, so it has to be checked first.
+	if !interfaceNameRegexp.MatchString(name) {
+		return fmt.Errorf("unable to %s: invalid interface name %q", humanReadableRenewInterface, name)
+	}
+
+	command := fmt.Sprintf("ubus call network.interface.%s renew 2>&1; echo exit=$?", name)
+	marshalledCommand, err := json.Marshal(command)
+	if err != nil {
+		return fmt.Errorf("unable to serialize command for %s: %w", humanReadableRenewInterface, err)
+	}
+
+	responseBody, err := c.jsonRPCClientSys.InvokeNotNull(
+		ctx,
+		humanReadableRenewInterface,
+		jsonRPCRequestBody{
+			Method: methodExec,
+			Params: []json.RawMessage{
+				marshalledCommand,
+			},
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("unable to %s %q: %w", humanReadableRenewInterface, name, err)
+	}
+
+	var output string
+	err = json.Unmarshal(responseBody, &output)
+	if err != nil {
+		return fmt.Errorf("unable to parse %s response: %w", humanReadableRenewInterface, err)
+	}
+
+	output = strings.TrimSpace(output)
+	switch {
+	case strings.HasSuffix(output, "exit=0"):
+		return nil
+
+	// This is `UBUS_STATUS_NOT_FOUND`.
+	case strings.HasSuffix(output, "exit=4"):
+		return nil
+
+	default:
+		return fmt.Errorf("unable to %s %q: %s", humanReadableRenewInterface, name, output)
+	}
 }
 
 func (c *Client) ShowChanges(
@@ -436,7 +552,18 @@ func NewClient(
 		*httpClient,
 		addressUCI,
 	)
+	addressSys := url.URL{
+		Host:     host,
+		Path:     pathSys,
+		RawQuery: query.Encode(),
+		Scheme:   scheme,
+	}
+	jsonRPCClientSys := jsonRPCNewClient(
+		*httpClient,
+		addressSys,
+	)
 	client := &Client{
+		jsonRPCClientSys: jsonRPCClientSys,
 		jsonRPCClientUCI: jsonRPCClientUCI,
 	}
 	return client, nil

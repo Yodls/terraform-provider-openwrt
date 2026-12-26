@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ORFops/terraform-provider-openwrt/lucirpc"
+	"github.com/ORFops/terraform-provider-openwrt/openwrt/internal/logger"
 	"github.com/hashicorp/terraform-plugin-framework-validators/helpers/validatordiag"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	datasourceschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
@@ -20,8 +22,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
-	"github.com/ORFops/terraform-provider-openwrt/lucirpc"
-	"github.com/ORFops/terraform-provider-openwrt/openwrt/internal/logger"
 )
 
 const (
@@ -443,6 +443,27 @@ func ReadResponseOptionString[Model any](
 	}
 }
 
+// ReadResponseOptionSensitiveString is like [ReadResponseOptionString],
+// but never adds the value to the logs.
+func ReadResponseOptionSensitiveString[Model any](
+	set func(*Model, types.String),
+	attribute string,
+	option string,
+) func(context.Context, string, string, lucirpc.Options, Model) (context.Context, Model, diag.Diagnostics) {
+	return func(
+		ctx context.Context,
+		fullTypeName string,
+		terraformType string,
+		section lucirpc.Options,
+		model Model,
+	) (context.Context, Model, diag.Diagnostics) {
+		_, value, diagnostics := GetOptionString(ctx, fullTypeName, terraformType, section, path.Root(attribute), option)
+		set(&model, value)
+		// The context from `GetOptionString` has the value as a log field, so it is dropped.
+		return ctx, model, diagnostics
+	}
+}
+
 func RequiredIfAttributeNotEqualBool(
 	expression path.Expression,
 	expected bool,
@@ -560,6 +581,7 @@ type StringSchemaAttribute[Model any, Request any, Response any] struct {
 	DeprecationMessage  string
 	Description         string
 	MarkdownDescription string
+	PlanModifiers       []planmodifier.String
 	ReadResponse        func(context.Context, string, string, Response, Model) (context.Context, Model, diag.Diagnostics)
 	ResourceExistence   AttributeExistence
 	Sensitive           bool
@@ -599,6 +621,7 @@ func (a StringSchemaAttribute[Model, Request, Response]) ToResource() resourcesc
 	if a.ResourceExistence.ToComputed() {
 		stringModifiers = []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
 	}
+	stringModifiers = append(stringModifiers, a.PlanModifiers...)
 	return resourceschema.StringAttribute{
 		Computed:            a.ResourceExistence.ToComputed(),
 		DeprecationMessage:  a.DeprecationMessage,
@@ -741,6 +764,27 @@ func UpsertRequestOptionString[Model any](
 
 		ctx = logger.SetFieldString(ctx, fullTypeName, ResourceTerraformType, attribute, str)
 		options[option] = lucirpc.String(str.ValueString())
+		return ctx, options, diag.Diagnostics{}
+	}
+}
+
+// UpsertRequestOptionSensitiveString is like [UpsertRequestOptionString],
+// but never adds the value to the logs.
+func UpsertRequestOptionSensitiveString[Model any](
+	get func(Model) types.String,
+	option string,
+) func(context.Context, string, lucirpc.Options, Model) (context.Context, lucirpc.Options, diag.Diagnostics) {
+	return func(
+		ctx context.Context,
+		fullTypeName string,
+		options lucirpc.Options,
+		model Model,
+	) (context.Context, lucirpc.Options, diag.Diagnostics) {
+		str := get(model)
+		if hasValue(str) {
+			options[option] = lucirpc.String(str.ValueString())
+		}
+
 		return ctx, options, diag.Diagnostics{}
 	}
 }
