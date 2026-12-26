@@ -42,6 +42,7 @@ import (
 	"github.com/ORFops/terraform-provider-openwrt/openwrt/network/switchvlan"
 	"github.com/ORFops/terraform-provider-openwrt/openwrt/network/wireguardinterface"
 	"github.com/ORFops/terraform-provider-openwrt/openwrt/network/wireguardpeer"
+	"github.com/ORFops/terraform-provider-openwrt/openwrt/system/rootpassword"
 	"github.com/ORFops/terraform-provider-openwrt/openwrt/system/system"
 	"github.com/ORFops/terraform-provider-openwrt/openwrt/system/timeserver"
 	"github.com/ORFops/terraform-provider-openwrt/openwrt/wireless/wifidevice"
@@ -146,7 +147,6 @@ func (p *openWrtProvider) Configure(
 	)
 
 	ctx = setField(ctx, hostnameAttribute, hostname)
-	ctx = setField(ctx, passwordAttribute, password)
 	ctx = setField(ctx, portAttribute, port)
 	ctx = setField(ctx, schemeAttribute, scheme)
 	ctx = setField(ctx, usernameAttribute, username)
@@ -245,6 +245,7 @@ func (p *openWrtProvider) Resources(
 		networkswitch.NewResource,
 		odhcpd.NewResource,
 		redirect.NewResource,
+		rootpassword.NewResource,
 		rule.NewResource,
 		switchvlan.NewResource,
 		system.NewResource,

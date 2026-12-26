@@ -1325,3 +1325,95 @@ func recordRequests(
 		fmt.Fprintf(w, `{"result": %s}`, result)
 	})
 }
+
+func TestClientCheckPassword(t *testing.T) {
+	for name, test := range map[string]struct {
+		results  map[string]string
+		expected bool
+	}{
+		"password matches":        {map[string]string{"user.getpasswd": `"$5$hash"`, "user.checkpasswd": "true"}, true},
+		"password does not match": {map[string]string{"user.getpasswd": `"$5$hash"`, "user.checkpasswd": "null"}, false},
+		// LuCI says every password matches if there is none.
+		"there is no password": {map[string]string{"user.getpasswd": "null", "user.checkpasswd": "true"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Given
+			ctx := context.Background()
+			client, close := authenticatedClient(t, ctx, respondToMethods(test.results))
+			defer close()
+
+			// When
+			matches, err := client.CheckPassword(ctx, "root", "secret")
+
+			// Then
+			assert.NilError(t, err)
+			assert.Equal(t, matches, test.expected)
+		})
+	}
+}
+
+func TestClientSetPassword(t *testing.T) {
+	for name, test := range map[string]struct {
+		password string
+		results  map[string]string
+		expected string
+	}{
+		"sets the password": {
+			"secret",
+			map[string]string{"user.setpasswd": "0", "user.getpasswd": `"$5$hash"`, "user.checkpasswd": "true"},
+			"",
+		},
+		"fails if passwd fails": {
+			"secret",
+			map[string]string{"user.setpasswd": "256"},
+			"passwd failed with status 256",
+		},
+		"fails if the password is not the new one": {
+			"secret",
+			map[string]string{"user.setpasswd": "0", "user.getpasswd": `"$5$hash"`, "user.checkpasswd": "null"},
+			"does not accept the new password",
+		},
+		"rejects an empty password":    {"", nil, "must not be empty"},
+		"rejects a line break":         {"one\ntwo", nil, "control characters"},
+		"rejects an option of echo":    {"-n", nil, "must not be"},
+		"rejects many options of echo": {"-neE", nil, "must not be"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Given
+			ctx := context.Background()
+			client, close := authenticatedClient(t, ctx, respondToMethods(test.results))
+			defer close()
+
+			// When
+			err := client.SetPassword(ctx, "root", test.password)
+
+			// Then
+			if test.expected == "" {
+				assert.NilError(t, err)
+				return
+			}
+
+			assert.ErrorContains(t, err, test.expected)
+			assert.Check(t, !strings.Contains(err.Error(), "secret"))
+		})
+	}
+}
+
+// respondToMethods responds to requests for the sys library with the result for the method.
+func respondToMethods(
+	results map[string]string,
+) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Method string `json:"method"`
+		}
+		err := json.NewDecoder(r.Body).Decode(&body)
+		result, ok := results[body.Method]
+		if err != nil || r.URL.Path != "/cgi-bin/luci/rpc/sys" || !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+
+		fmt.Fprintf(w, `{"result": %s}`, result)
+	})
+}

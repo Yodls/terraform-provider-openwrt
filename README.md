@@ -59,6 +59,7 @@ provider "openwrt" {
 | `openwrt_network_switch_vlan` | `openwrt_network_switch_vlan` |
 | `openwrt_network_wireguard_interface` | `openwrt_network_wireguard_interface` |
 | `openwrt_network_wireguard_peer` | `openwrt_network_wireguard_peer` |
+| `openwrt_system_root_password` | |
 | `openwrt_system_system` | `openwrt_system_system` |
 | `openwrt_system_timeserver` | `openwrt_system_timeserver` |
 | `openwrt_wireless_wifi_device` | `openwrt_wireless_wifi_device` |

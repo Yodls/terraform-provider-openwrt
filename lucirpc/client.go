@@ -10,12 +10,14 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // ErrSectionNotFound is returned by GetSection when the requested section does not exist.
 var ErrSectionNotFound = errors.New("section not found")
 
 const (
+	humanReadableCheckPassword  = "check password"
 	humanReadableCommitChanges  = "commit changes"
 	humanReadableCreateSection  = "create section"
 	humanReadableDeleteOption   = "delete option"
@@ -23,17 +25,21 @@ const (
 	humanReadableGetSection     = "get section"
 	humanReadableLogin          = "login"
 	humanReadableRenewInterface = "renew interface"
+	humanReadableSetPassword    = "set password"
 	humanReadableShowChanges    = "show changes"
 	humanReadableUpdateSection  = "update section"
 
-	methodChanges = "changes"
-	methodCommit  = "commit"
-	methodDelete  = "delete"
-	methodExec    = "exec"
-	methodGetAll  = "get_all"
-	methodLogin   = "login"
-	methodSection = "section"
-	methodTSet    = "tset"
+	methodChanges       = "changes"
+	methodCheckPassword = "user.checkpasswd"
+	methodCommit        = "commit"
+	methodDelete        = "delete"
+	methodExec          = "exec"
+	methodGetAll        = "get_all"
+	methodGetPassword   = "user.getpasswd"
+	methodLogin         = "login"
+	methodSection       = "section"
+	methodSetPassword   = "user.setpasswd"
+	methodTSet          = "tset"
 
 	pathAuth = "/cgi-bin/luci/rpc/auth"
 	pathSys  = "/cgi-bin/luci/rpc/sys"
@@ -46,9 +52,97 @@ const (
 // and to the maximum length of a Linux network device name.
 var interfaceNameRegexp = regexp.MustCompile(`^[A-Za-z0-9_]{1,15}$`)
 
+// echoOptionRegexp matches passwords LuCI cannot set.
+// It uses `echo` to pass the password on, which treats these as options instead of printing them.
+var echoOptionRegexp = regexp.MustCompile(`^-[neE]+$`)
+
+// ValidatePassword checks whether LuCI is able to set the password.
+func ValidatePassword(password string) error {
+	switch {
+	case password == "":
+		return errors.New("the password must not be empty")
+
+	case strings.IndexFunc(password, unicode.IsControl) != -1:
+		return errors.New("the password must not contain line breaks or other control characters")
+
+	case echoOptionRegexp.MatchString(password):
+		return errors.New(`the password must not be "-" followed by only the letters "n", "e", and "E"`)
+
+	default:
+		return nil
+	}
+}
+
 type Client struct {
 	jsonRPCClientSys jsonRPCClient
 	jsonRPCClientUCI jsonRPCClient
+}
+
+// CheckPassword reports whether the user has exactly this password.
+//
+// Logging in is not enough to find out:
+// OpenWrt accepts any password as long as the user does not have one.
+func (c *Client) CheckPassword(
+	ctx context.Context,
+	username string,
+	password string,
+) (bool, error) {
+	marshalledUsername, err := json.Marshal(username)
+	if err != nil {
+		return false, fmt.Errorf("unable to serialize username for %s: %w", humanReadableCheckPassword, err)
+	}
+
+	marshalledPassword, err := json.Marshal(password)
+	if err != nil {
+		return false, fmt.Errorf("unable to serialize password for %s: %w", humanReadableCheckPassword, err)
+	}
+
+	// The result is `null` if the user does not have a password.
+	responseBody, err := c.jsonRPCClientSys.Invoke(
+		ctx,
+		humanReadableCheckPassword,
+		jsonRPCRequestBody{
+			Method: methodGetPassword,
+			Params: []json.RawMessage{
+				marshalledUsername,
+			},
+		},
+	)
+	if err != nil {
+		return false, fmt.Errorf("unable to %s: %w", humanReadableCheckPassword, err)
+	}
+
+	if responseBody == nil {
+		return false, nil
+	}
+
+	// The result is `true` if the password matches, and `null` if it does not.
+	responseBody, err = c.jsonRPCClientSys.Invoke(
+		ctx,
+		humanReadableCheckPassword,
+		jsonRPCRequestBody{
+			Method: methodCheckPassword,
+			Params: []json.RawMessage{
+				marshalledUsername,
+				marshalledPassword,
+			},
+		},
+	)
+	if err != nil {
+		return false, fmt.Errorf("unable to %s: %w", humanReadableCheckPassword, err)
+	}
+
+	if responseBody == nil {
+		return false, nil
+	}
+
+	var matches bool
+	err = json.Unmarshal(*responseBody, &matches)
+	if err != nil {
+		return false, fmt.Errorf("unable to parse %s response: %w", humanReadableCheckPassword, err)
+	}
+
+	return matches, nil
 }
 
 func (c *Client) CommitChanges(
@@ -381,6 +475,65 @@ func (c *Client) RenewInterface(
 	default:
 		return fmt.Errorf("unable to %s %q: %s", humanReadableRenewInterface, name, output)
 	}
+}
+
+// SetPassword changes the password of the user,
+// and makes sure the new password is the one that was asked for.
+func (c *Client) SetPassword(
+	ctx context.Context,
+	username string,
+	password string,
+) error {
+	err := ValidatePassword(password)
+	if err != nil {
+		return fmt.Errorf("unable to %s: %w", humanReadableSetPassword, err)
+	}
+
+	marshalledUsername, err := json.Marshal(username)
+	if err != nil {
+		return fmt.Errorf("unable to serialize username for %s: %w", humanReadableSetPassword, err)
+	}
+
+	marshalledPassword, err := json.Marshal(password)
+	if err != nil {
+		return fmt.Errorf("unable to serialize password for %s: %w", humanReadableSetPassword, err)
+	}
+
+	responseBody, err := c.jsonRPCClientSys.InvokeNotNull(
+		ctx,
+		humanReadableSetPassword,
+		jsonRPCRequestBody{
+			Method: methodSetPassword,
+			Params: []json.RawMessage{
+				marshalledUsername,
+				marshalledPassword,
+			},
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("unable to %s: %w", humanReadableSetPassword, err)
+	}
+
+	var exitCode int
+	err = json.Unmarshal(responseBody, &exitCode)
+	if err != nil {
+		return fmt.Errorf("unable to parse %s response: %w", humanReadableSetPassword, err)
+	}
+
+	if exitCode != 0 {
+		return fmt.Errorf("unable to %s: passwd failed with status %d", humanReadableSetPassword, exitCode)
+	}
+
+	matches, err := c.CheckPassword(ctx, username, password)
+	if err != nil {
+		return fmt.Errorf("was able to %s, but could not verify it: %w", humanReadableSetPassword, err)
+	}
+
+	if !matches {
+		return fmt.Errorf("unable to %s: the device does not accept the new password", humanReadableSetPassword)
+	}
+
+	return nil
 }
 
 func (c *Client) ShowChanges(
